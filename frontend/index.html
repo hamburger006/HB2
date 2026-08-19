@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 自动修图 · Auto Retouch</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <!-- 登录 / 注册视图 -->
+  <div class="auth-view" id="authView">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <h1 class="title">AI 自动修图</h1>
+        <p class="subtitle">Auto Retouch Studio</p>
+        <p class="auth-desc">手机号注册登录后即可使用</p>
+      </div>
+      <div class="auth-tabs">
+        <button class="auth-tab active" id="tabLogin">登录</button>
+        <button class="auth-tab" id="tabRegister">注册</button>
+      </div>
+      <div class="auth-form" id="loginForm">
+        <input type="tel" id="loginPhone" placeholder="手机号" maxlength="11" />
+        <input type="password" id="loginPassword" placeholder="密码" />
+        <button class="btn primary" id="btnLogin">登 录</button>
+      </div>
+      <div class="auth-form" id="registerForm" style="display:none">
+        <input type="tel" id="regPhone" placeholder="手机号" maxlength="11" />
+        <div class="code-row">
+          <input type="text" id="regCode" placeholder="验证码" maxlength="6" />
+          <button type="button" class="btn ghost small" id="btnSendCode">获取验证码</button>
+        </div>
+        <input type="password" id="regPassword" placeholder="密码（至少 6 位）" />
+        <button class="btn primary" id="btnRegister">注 册</button>
+      </div>
+      <div class="auth-tip" id="authTip"></div>
+    </div>
+  </div>
+
+  <!-- 主界面 -->
+  <div class="app" id="mainView" style="display:none">
+    <!-- 顶部标题 -->
+    <header class="header">
+      <div class="header-left">
+        <h1 class="title">AI 自动修图</h1>
+        <p class="subtitle">Auto Retouch Studio</p>
+      </div>
+      <div class="header-right">
+        <span class="model-status-dot" id="statusDot"></span>
+        <span class="model-status-text" id="statusText">后端未连接</span>
+        <span class="header-divider"></span>
+        <span class="user-info" id="userInfo"></span>
+        <button class="btn ghost small" id="btnAdmin" style="display:none">用户管理</button>
+        <button class="btn ghost small" id="btnLogout">退出</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <!-- 左侧功能面板 -->
+      <aside class="sidebar">
+        <!-- 滤镜预设 -->
+        <section class="group">
+          <button class="group-title" data-group="filters">
+            <span class="gt-emoji">🎞</span> 滤镜预设 <span class="gt-arrow">▾</span>
+          </button>
+          <div class="group-body open" id="group-filters">
+            <div class="filter-grid" id="filterGrid"></div>
+            <div class="param-row strength-filter-row">
+              <label>强度 <span class="range-val" id="filterStrengthVal">100%</span></label>
+              <input type="range" id="filterStrength" min="0" max="100" step="1" value="100" />
+            </div>
+          </div>
+        </section>
+
+        <!-- 场景预设 -->
+        <section class="group">
+          <button class="group-title collapsed" data-group="scenes">
+            <span class="gt-emoji">🌄</span> 场景预设 <span class="gt-arrow">▾</span>
+          </button>
+          <div class="group-body closed" id="group-scenes">
+            <div class="scene-grid" id="sceneGrid"></div>
+            <div class="param-row strength-filter-row">
+              <label>强度 <span class="range-val" id="sceneStrengthVal">100%</span></label>
+              <input type="range" id="sceneStrength" min="0" max="100" step="1" value="100" />
+            </div>
+          </div>
+        </section>
+
+        <!-- 人像美化 -->
+        <section class="group">
+          <button class="group-title collapsed" data-group="portrait">
+            <span class="gt-emoji">👤</span> 人像美化 <span class="gt-arrow">▾</span>
+          </button>
+          <div class="group-body closed" id="group-portrait">
+            <div class="portrait-list" id="portraitList"></div>
+            <div class="param-row strength-row" id="strengthRow" style="display:none">
+              <label>强度 <span class="range-val" id="strengthVal">1.0</span></label>
+              <input type="range" id="strength" min="0.2" max="2" step="0.1" value="1" />
+            </div>
+          </div>
+        </section>
+
+        <!-- 编辑工具 -->
+        <section class="group">
+          <button class="group-title collapsed" data-group="tools">
+            <span class="gt-emoji">🧰</span> 编辑工具 <span class="gt-arrow">▾</span>
+          </button>
+          <div class="group-body closed" id="group-tools">
+            <div class="tool-grid" id="toolGrid"></div>
+            <div class="params" id="params"></div>
+          </div>
+        </section>
+
+        <!-- 模型管理 -->
+        <section class="group">
+          <button class="group-title collapsed" data-group="models">
+            <span class="gt-emoji">🧩</span> 模型管理 <span class="gt-arrow">▾</span>
+          </button>
+          <div class="group-body closed" id="group-models">
+            <div class="model-form" id="modelForm">
+              <input type="text" id="modelName" placeholder="显示名称（如 GPT-4o 生图）" />
+              <input type="text" id="modelBaseUrl" placeholder="Base URL（如 https://api.openai.com/v1）" />
+              <input type="password" id="modelApiKey" placeholder="API Key" autocomplete="off" />
+              <input type="text" id="modelModelName" placeholder="模型名称（如 gpt-image-1）" />
+              <button class="btn primary small" id="btnAddModel">添加模型</button>
+            </div>
+            <div class="model-list" id="modelList"></div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- 中间画布区 -->
+      <main class="canvas-area">
+        <div class="canvas-box" id="canvasBox">
+          <!-- 空态：上传提示 -->
+          <div class="dropzone" id="dropzone">
+            <input type="file" id="fileInput" accept="image/*" hidden />
+            <div class="dropzone-inner">
+              <div class="dropzone-icon">🖼</div>
+              <p>拖拽图片到此处，或点击上传</p>
+              <p class="hint">支持 JPG / PNG</p>
+            </div>
+          </div>
+          <!-- 图片工作区 -->
+          <div class="image-stage" id="imageStage" style="display:none">
+            <canvas id="imageCanvas" draggable="false"></canvas>
+            <div class="stage-tip" id="stageTip">拖拽可框选要调整的区域</div>
+          </div>
+        </div>
+        <div class="canvas-toolbar">
+          <button class="btn primary small" id="btnRectRedraw">🖌 框选重绘</button>
+          <button class="btn ghost small" id="btnPanMode" title="自由移动图片">✋ 移动</button>
+          <span class="toolbar-hint" id="toolbarHint">上传图片后开始</span>
+          <span class="spacer"></span>
+          <button class="btn ghost small view-btn" id="btnZoomOut" title="缩小">−</button>
+          <span class="zoom-val" id="zoomVal">100%</span>
+          <button class="btn ghost small view-btn" id="btnZoomIn" title="放大">＋</button>
+          <button class="btn ghost small" id="btnZoomReset" title="重置视图">⤢ 重置</button>
+          <button class="btn ghost small cancel-btn" id="btnClearRect" style="display:none">取消框选</button>
+          <button class="btn ghost small" id="btnClearMask" style="display:none">清除涂抹</button>
+          <button class="btn ghost small" id="btnReplace" style="display:none">更换图片</button>
+        </div>
+      </main>
+
+      <!-- 右侧预览区 -->
+      <aside class="preview-panel">
+        <h3 class="preview-title">AI 效果预览</h3>
+        <div class="compare-box">
+          <figure class="compare-item">
+            <figcaption>原图</figcaption>
+            <div class="compare-img-wrap"><img id="compareOriginal" alt="原图" /></div>
+          </figure>
+          <div class="compare-divider">→</div>
+          <figure class="compare-item">
+            <figcaption>效果</figcaption>
+            <div class="compare-img-wrap"><img id="compareOutput" alt="效果" /></div>
+          </figure>
+        </div>
+        <div class="preview-empty" id="previewEmpty">处理后效果将显示在这里</div>
+        <button class="btn primary" id="btnRun" disabled>生成预览</button>
+        <button class="btn apply-btn" id="btnApply" style="display:none">应用效果并继续</button>
+        <a class="btn ghost download-btn" id="btnDownload" download="retouch.png" style="display:none">下载结果</a>
+        <div class="status" id="status"></div>
+
+        <!-- 历史记录 -->
+        <div class="history-section" id="historySection" style="display:none">
+          <div class="history-header">
+            <span>历史记录</span>
+            <button class="history-clear" id="btnClearHistory">清空</button>
+          </div>
+          <div class="history-list" id="historyList"></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- 管理员面板 -->
+  <div class="admin-view" id="adminView" style="display:none">
+    <div class="admin-panel">
+      <div class="admin-header">
+        <h2 class="panel-title">用户管理</h2>
+        <button class="btn ghost small" id="btnBackMain">返回修图</button>
+      </div>
+      <div class="admin-stats" id="adminStats"></div>
+      <div class="admin-user-list" id="adminUserList"></div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+services:
+  ai-retouch:
+    build: .
+    container_name: ai-retouch
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/backend/data      # 用户数据（SQLite）、自定义模型、输出
+      - ./models:/app/backend/models  # AI 模型缓存
+    environment:
+      - AI_RETOUCH_ADMIN_PHONE=13800000000
+      - AI_RETOUCH_ADMIN_PASSWORD=admin123
+      # 指令编辑后端可选：instruct-pix2pix（默认）
+      # - AI_RETOUCH_EDIT_BACKEND=instruct-pix2pix
+    restart: unless-stopped

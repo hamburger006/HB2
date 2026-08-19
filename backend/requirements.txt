@@ -1,0 +1,26 @@
+# 核心依赖（必装，保证基础功能与启动）
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+Pillow>=10.0
+numpy>=1.26
+
+# ---- 可选 AI 能力依赖（按需安装）----
+# 抠图（MIT，CPU 可跑）
+# rembg
+# onnxruntime
+
+# 超分（BSD-3，推荐 GPU）
+# torch
+# realesrgan
+# basicsr
+
+# 文生图 / 擦除 / 指令编辑（diffusers，需 GPU）
+# torch
+# diffusers
+# transformers
+# accelerate
+# safetensors
+#
+# 提示：torch 的 GPU 版请按官网指引安装，例如：
+#   pip install torch --index-url https://download.pytorch.org/whl/cu121
