@@ -40,6 +40,10 @@ const state = {
   resultBlob: null,      // 当前结果的 blob（用于「应用为当前图」）
   resultLabel: "",       // 当前结果的标签
   history: [],           // 历史记录 [{id,url,blob,label}]
+  undoStack: [],         // 撤销栈（图片 blob 快照）
+  redoStack: [],         // 重做栈
+  batchImages: [],       // 批量处理队列 [{blob,url,name,resultBlob}]
+  batchMode: false,      // 是否处于批量模式
   drawing: false,
   dragStart: null,
   movingRect: false,     // 是否正在拖动已选定的框
@@ -334,9 +338,11 @@ function selectAction(type, id, el) {
       $("#params").innerHTML = "";
       $("#strengthRow").style.display = "flex";
       bindRange("strength", "strengthVal", (v) => parseFloat(v).toFixed(1));
+      renderRunButton();   // 人像美化：参数区下方加「生成结果」按钮
     } else if (type === "tool") {
       $("#strengthRow").style.display = "none";
       renderToolParams(id);
+      renderRunButton();   // 编辑工具：参数区下方加「生成结果」按钮
     }
     updateMode();
     if (state.image) redraw();
@@ -475,8 +481,20 @@ $("#btnAddModel").addEventListener("click", async () => {
 dropzone.addEventListener("click", () => fileInput.click());
 dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
 dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
-dropzone.addEventListener("drop", (e) => { e.preventDefault(); dropzone.classList.remove("dragover"); if (e.dataTransfer.files.length) loadImageFile(e.dataTransfer.files[0]); });
-fileInput.addEventListener("change", () => { if (fileInput.files.length) loadImageFile(fileInput.files[0]); });
+dropzone.addEventListener("drop", (e) => { e.preventDefault(); dropzone.classList.remove("dragover"); if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files); });
+fileInput.addEventListener("change", () => { if (fileInput.files.length) handleFiles(fileInput.files); });
+
+/* 处理上传文件：单张进单图模式，多张进批量模式 */
+function handleFiles(files) {
+  const imgs = Array.from(files).filter((f) => f.type.startsWith("image/"));
+  if (!imgs.length) { setStatus("请上传图片文件", "error"); return; }
+  if (imgs.length === 1) {
+    loadImageFile(imgs[0]);
+  } else {
+    loadBatch(imgs);
+  }
+  fileInput.value = "";
+}
 $("#btnReplace").addEventListener("click", () => fileInput.click());
 
 function loadImageFile(file) {
@@ -490,6 +508,9 @@ function loadImageFile(file) {
     state.imageUrl = url;
     state.rect = null;
     state.maskBlob = null;
+    state.undoStack = [];   // 新图清空撤销/重做历史
+    state.redoStack = [];
+    updateUndoRedoButtons();
     dropzone.style.display = "none";
     imageStage.style.display = "block";   // 先显示，确保 fitZoom 能取到容器尺寸
     setupCanvas();
@@ -501,6 +522,128 @@ function loadImageFile(file) {
   };
   img.src = url;
 }
+
+/* =====================================================
+   批量处理
+===================================================== */
+function loadBatch(files) {
+  state.batchMode = true;
+  state.batchImages = files.map((f) => ({
+    blob: f,
+    url: URL.createObjectURL(f),
+    name: f.name || "图片",
+    resultBlob: null,
+  }));
+  dropzone.style.display = "none";
+  imageStage.style.display = "none";
+  $("#batchStage").style.display = "block";
+  $("#batchTitle").textContent = `批量处理（${files.length} 张）`;
+  renderBatchGrid();
+  btnReplace.style.display = "";
+  setStatus("单击缩略图预览对比，双击进入单图；选滤镜/场景后点「批量应用」", "");
+}
+
+function renderBatchGrid() {
+  const grid = $("#batchGrid");
+  grid.innerHTML = "";
+  state.batchImages.forEach((item) => {
+    const showUrl = item.resultBlob ? URL.createObjectURL(item.resultBlob) : item.url;
+    const div = document.createElement("div");
+    div.className = "batch-item";
+    div.title = "点击查看单图（可移动/缩放/编辑）";
+    div.innerHTML = `<img class="bi-img" src="${showUrl}" />
+      <div class="bi-name">${item.name}</div>
+      <div class="bi-state ${item.resultBlob ? "done" : ""}">${item.resultBlob ? "✓ 已处理" : "待处理"}</div>`;
+    div.addEventListener("click", () => {
+      // 单击：右侧预览区显示该图的原图/效果对比（可预览所有批量图片）
+      const resultUrl = item.resultBlob ? URL.createObjectURL(item.resultBlob) : item.url;
+      compareOriginal.src = item.url;
+      compareOutput.src = resultUrl;
+      previewEmpty.style.display = "none";
+      btnApply.style.display = "none";
+      grid.querySelectorAll(".batch-item").forEach((n) => n.classList.remove("selected"));
+      div.classList.add("selected");
+    });
+    div.addEventListener("dblclick", () => {
+      // 双击：进入单图模式查看（可移动/缩放/编辑）
+      const blob = item.resultBlob || item.blob;
+      exitBatch();
+      dropzone.style.display = "none";
+      imageStage.style.display = "block";
+      btnReplace.style.display = "";
+      setCurrentImage(blob);
+      resetToOriginalFilter();
+    });
+    grid.appendChild(div);
+  });
+}
+
+/* 对单张图应用滤镜/场景参数 */
+function applyFilterToBlob(blob, params) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      const cx = c.getContext("2d");
+      cx.drawImage(img, 0, 0);
+      const idata = cx.getImageData(0, 0, c.width, c.height);
+      const out = applyLocalPreset(idata, strengthParams(params, state.filterStrength));
+      cx.putImageData(out, 0, 0);
+      c.toBlob(resolve, "image/png");
+    };
+    img.src = URL.createObjectURL(blob);
+  });
+}
+
+async function batchApply() {
+  if (!state.batchImages.length) return;
+  const params = currentPresetParams();
+  if (!params || !isLocalAction()) { setStatus("请先在左侧选择滤镜或场景", "error"); return; }
+  setStatus("批量处理中…", "loading");
+  for (const item of state.batchImages) {
+    item.resultBlob = await applyFilterToBlob(item.blob, params);
+    renderBatchGrid();
+  }
+  setStatus(`批量处理完成（${state.batchImages.length} 张）`, "ok");
+}
+
+async function batchDownload() {
+  const done = state.batchImages.filter((i) => i.resultBlob);
+  if (!done.length) { setStatus("请先点「批量应用」", "error"); return; }
+  const fd = new FormData();
+  done.forEach((item, i) => fd.append("files", item.resultBlob, `img_${i + 1}.png`));
+  setStatus("打包下载中…", "loading");
+  try {
+    const resp = await authFetch("/api/batch/zip", { method: "POST", body: fd });
+    if (!resp.ok) throw new Error("打包失败");
+    const blob = await resp.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "results.zip";
+    a.click();
+    setStatus("已开始下载 results.zip", "ok");
+  } catch (e) { setStatus(e.message, "error"); }
+}
+
+function exitBatch() {
+  state.batchMode = false;
+  state.batchImages.forEach((i) => URL.revokeObjectURL(i.url));
+  state.batchImages = [];
+  $("#batchStage").style.display = "none";
+  dropzone.style.display = "";
+  btnReplace.style.display = "none";
+  setStatus("已退出批量模式", "");
+}
+
+$("#btnBatchApply").addEventListener("click", batchApply);
+$("#btnBatchDownload").addEventListener("click", batchDownload);
+$("#btnBatchExit").addEventListener("click", exitBatch);
+// 「批量上传」按钮：打开多选文件对话框
+$("#btnBatchUpload").addEventListener("click", () => {
+  fileInput.value = "";
+  fileInput.click();
+});
 
 function setupCanvas() {
   imageCanvas.width = state.image.naturalWidth;
@@ -799,6 +942,7 @@ btnRectRedraw.addEventListener("click", () => {
   btnRun.style.display = "";
   btnApply.style.display = "none";
   renderToolParams("inpaint");
+  renderRunButton();
   updateMode();
   if (state.image) redraw();
   updateRunState();
@@ -903,11 +1047,25 @@ function updateLocalPreview() {
   setStatus("本地预览（无 AI）", "ok");
 }
 
-/* 把当前结果固化为新当前图，之后可继续 AI 局部调整（滤镜与 AI 结果通用） */
-function applyResult() {
-  const blob = state.resultBlob;
-  if (!blob) return;
-  addHistory(blob, state.resultLabel || "处理结果");   // 应用前先记入历史
+/* 重置为「原图」滤镜态，清空所有选中 */
+function resetToOriginalFilter() {
+  state.currentAction = { type: "filter", id: "original" };
+  state.filterStrength = 1.0;
+  filterStrength.value = 100; sceneStrength.value = 100;
+  filterStrengthVal.textContent = "100%"; sceneStrengthVal.textContent = "100%";
+  document.querySelectorAll("#filterGrid .filter-item").forEach((n) => n.classList.toggle("active", n.dataset.id === "original"));
+  document.querySelectorAll("#sceneGrid .scene-item").forEach((n) => n.classList.remove("active"));
+  document.querySelectorAll("#toolGrid .tool").forEach((n) => n.classList.remove("active"));
+  document.querySelectorAll("#portraitList .portrait-item").forEach((n) => n.classList.remove("active"));
+  $("#params").innerHTML = "";
+  $("#strengthRow").style.display = "none";
+  btnApply.style.display = "none";
+  btnRun.style.display = "";
+  updateMode();
+}
+
+/* 把 blob 设为当前图（更新 image/canvas/视图，异步） */
+function setCurrentImage(blob) {
   const url = URL.createObjectURL(blob);
   const img = new Image();
   img.onload = () => {
@@ -926,38 +1084,144 @@ function applyResult() {
     maskCtx.fillStyle = "#000";
     maskCtx.fillRect(0, 0, maskCanvas.width, maskCanvas.height);
     fitZoom();
-    // 重置为「原图」滤镜态，清空所有选中
-    state.currentAction = { type: "filter", id: "original" };
-    state.filterStrength = 1.0;
-    filterStrength.value = 100; sceneStrength.value = 100;
-    filterStrengthVal.textContent = "100%"; sceneStrengthVal.textContent = "100%";
-    document.querySelectorAll("#filterGrid .filter-item").forEach((n) => n.classList.toggle("active", n.dataset.id === "original"));
-    document.querySelectorAll("#sceneGrid .scene-item").forEach((n) => n.classList.remove("active"));
-    document.querySelectorAll("#toolGrid .tool").forEach((n) => n.classList.remove("active"));
-    document.querySelectorAll("#portraitList .portrait-item").forEach((n) => n.classList.remove("active"));
-    $("#params").innerHTML = "";
-    $("#strengthRow").style.display = "none";
-    btnApply.style.display = "none";
-    btnRun.style.display = "";
-    updateMode();
     compareOriginal.src = url;
     compareOutput.src = "";
     toolbarHint.textContent = `${img.naturalWidth} × ${img.naturalHeight}`;
-    setStatus("效果已应用为当前图，可继续选择其他功能", "ok");
     updateRunState();
   };
   img.src = url;
 }
+
+/* ---------- 撤销 / 重做 ---------- */
+function pushUndo(blob) {
+  if (!blob) return;
+  state.undoStack.push(blob);
+  if (state.undoStack.length > 20) state.undoStack.shift();
+  state.redoStack = [];   // 新操作清空重做栈
+  updateUndoRedoButtons();
+}
+function undo() {
+  if (!state.undoStack.length) { setStatus("没有可撤销的操作", ""); return; }
+  const current = state.imageBlob;
+  const prev = state.undoStack.pop();
+  state.redoStack.push(current);
+  setCurrentImage(prev);
+  resetToOriginalFilter();
+  setStatus("已撤销", "");
+  updateUndoRedoButtons();
+}
+function redo() {
+  if (!state.redoStack.length) { setStatus("没有可重做的操作", ""); return; }
+  const next = state.redoStack.pop();
+  state.undoStack.push(state.imageBlob);
+  setCurrentImage(next);
+  resetToOriginalFilter();
+  setStatus("已重做", "");
+  updateUndoRedoButtons();
+}
+function updateUndoRedoButtons() {
+  const bu = $("#btnUndo"), br = $("#btnRedo");
+  if (bu) bu.classList.toggle("dim", !state.undoStack.length);
+  if (br) br.classList.toggle("dim", !state.redoStack.length);
+}
+
+/* ---------- 基础编辑：旋转 / 翻转 / 裁剪（本地） ---------- */
+function transformImage(mode) {
+  if (!state.image) { setStatus("请先上传图片", "error"); return; }
+  const src = imageCanvas;
+  const dst = document.createElement("canvas");
+  const swap = mode === "rotL" || mode === "rotR";
+  dst.width = swap ? src.height : src.width;
+  dst.height = swap ? src.width : src.height;
+  const d = dst.getContext("2d");
+  d.save();
+  if (mode === "rotL") { d.translate(0, src.width); d.rotate(-Math.PI / 2); }
+  else if (mode === "rotR") { d.translate(src.height, 0); d.rotate(Math.PI / 2); }
+  else if (mode === "flipH") { d.translate(src.width, 0); d.scale(-1, 1); }
+  else if (mode === "flipV") { d.translate(0, src.height); d.scale(1, -1); }
+  d.drawImage(src, 0, 0);
+  d.restore();
+  const names = { rotL: "逆时针旋转", rotR: "顺时针旋转", flipH: "水平翻转", flipV: "垂直翻转" };
+  dst.toBlob((blob) => {
+    pushUndo(state.imageBlob);
+    setCurrentImage(blob);
+    resetToOriginalFilter();
+    setStatus("已" + names[mode], "");
+  }, "image/png");
+}
+
+function cropRect() {
+  if (!state.image) { setStatus("请先上传图片", "error"); return; }
+  if (!state.rect) {
+    // 无框选时切换到框选模式，提示用户
+    state.currentAction = { type: "tool", id: "crop" };
+    state.mode = "rect";
+    stageTip.textContent = "框选要裁剪的区域，再点「✂ 裁剪」";
+    stageTip.style.display = "block";
+    btnClearRect.style.display = "";
+    setStatus("请框选要裁剪的区域", "");
+    return;
+  }
+  const { x, y, w, h } = state.rect;
+  const dst = document.createElement("canvas");
+  dst.width = Math.round(w); dst.height = Math.round(h);
+  const d = dst.getContext("2d");
+  d.drawImage(imageCanvas, x, y, w, h, 0, 0, w, h);
+  dst.toBlob((blob) => {
+    state.rect = null;
+    pushUndo(state.imageBlob);
+    setCurrentImage(blob);
+    resetToOriginalFilter();
+    setStatus("已裁剪", "");
+  }, "image/png");
+}
+
+$("#btnRotateL").addEventListener("click", () => transformImage("rotL"));
+$("#btnRotateR").addEventListener("click", () => transformImage("rotR"));
+$("#btnFlipH").addEventListener("click", () => transformImage("flipH"));
+$("#btnFlipV").addEventListener("click", () => transformImage("flipV"));
+$("#btnCrop").addEventListener("click", cropRect);
+
+/* 把当前结果固化为新当前图，之后可继续 AI 局部调整（滤镜与 AI 结果通用） */
+function applyResult() {
+  const blob = state.resultBlob;
+  if (!blob) return;
+  addHistory(blob, state.resultLabel || "处理结果");   // 记入历史
+  pushUndo(state.imageBlob);                            // 记录撤销点
+  setCurrentImage(blob);
+  resetToOriginalFilter();
+  setStatus("效果已应用为当前图，可继续选择其他功能", "ok");
+}
 btnApply.addEventListener("click", applyResult);
+
+/* 撤销/重做按钮 + 快捷键 */
+$("#btnUndo").addEventListener("click", undo);
+$("#btnRedo").addEventListener("click", redo);
+window.addEventListener("keydown", (e) => {
+  const editing = e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA");
+  if (editing) return;   // 输入框内不拦截快捷键
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "z") { e.preventDefault(); redo(); }
+});
 
 /* =====================================================
    生成预览（AI 工具）
 ===================================================== */
 function updateRunState() {
   const a = state.currentAction;
-  if (!a || isLocalAction()) { btnRun.disabled = true; return; }
-  const needImage = !(a.type === "tool" && a.id === "text2img");
-  btnRun.disabled = needImage && !state.imageBlob;
+  let disabled = true, reason = "请选择功能";
+  if (a && !isLocalAction()) {
+    const needImage = !(a.type === "tool" && a.id === "text2img");
+    if (needImage && !state.imageBlob) {
+      disabled = true;
+      reason = "请先上传图片";
+    } else {
+      disabled = false;
+      reason = "";
+    }
+  }
+  setRunButtons(disabled, reason);
 }
 function appendCrop(fd) {
   if (state.mode === "rect" && state.rect) {
@@ -1028,7 +1292,7 @@ function buildRequest() {
   return null;
 }
 
-btnRun.addEventListener("click", async () => {
+async function runAction() {
   const a = state.currentAction;
   if (!a || isLocalAction()) return;
   if (a.type === "tool" && a.id === "inpaint") {
@@ -1043,7 +1307,7 @@ btnRun.addEventListener("click", async () => {
   const req = buildRequest();
   if (!req) return;
   setStatus("处理中，请稍候…", "loading");
-  btnRun.disabled = true;
+  setRunButtons(true);
   try {
     const resp = await authFetch(req.url, { method: "POST", body: req.fd });
     if (!resp.ok) {
@@ -1060,8 +1324,29 @@ btnRun.addEventListener("click", async () => {
     setStatus(err.message, "error");
   } finally {
     updateRunState();
+    refreshQuota();   // 处理完成后刷新剩余额度
   }
-});
+}
+btnRun.addEventListener("click", runAction);
+
+/* 统一设置「生成预览」与「生成结果」两个执行按钮的禁用态与文案 */
+function setRunButtons(disabled, reason = "") {
+  btnRun.disabled = disabled;
+  btnRun.textContent = (disabled && reason) ? reason : "生成预览";
+  const btnToolRun = $("#btnToolRun");
+  if (btnToolRun) {
+    btnToolRun.disabled = disabled;
+    btnToolRun.textContent = (disabled && reason) ? reason : "生成结果";
+  }
+}
+
+/* 在参数区下方追加「生成结果」按钮（明确的操作入口） */
+function renderRunButton() {
+  const box = $("#params");
+  box.insertAdjacentHTML("beforeend",
+    '<button class="btn primary small" id="btnToolRun" style="width:100%;margin-top:10px">生成结果</button>');
+  $("#btnToolRun").addEventListener("click", runAction);
+}
 
 /* 生成当前操作的结果标签（用于历史记录） */
 function resultLabel() {
@@ -1106,6 +1391,25 @@ function renderUserInfo() {
     : '<span class="role-badge">用户</span>';
   $("#userInfo").innerHTML = `${currentUser.phone}${badge}`;
   $("#btnAdmin").style.display = currentUser.role === "admin" ? "" : "none";
+  refreshQuota();
+}
+
+/* 额度显示 */
+async function refreshQuota() {
+  if (!token) return;
+  const el = $("#quotaInfo");
+  try {
+    const r = await authFetch("/api/auth/quota");
+    if (!r.ok) return;
+    const q = await r.json();
+    if (q.unlimited) {
+      el.textContent = "额度：不限";
+      el.className = "quota-info";
+    } else {
+      el.textContent = `今日剩余 ${q.remaining}/${q.daily_limit} 次`;
+      el.className = "quota-info" + (q.remaining <= 3 ? " low" : "");
+    }
+  } catch (e) { /* ignore */ }
 }
 
 /* tab 切换 */
@@ -1189,22 +1493,43 @@ async function loadAdminData() {
     $("#adminStats").innerHTML = `
       <div class="stat-card"><div class="num">${stats.total}</div><div class="label">总用户</div></div>
       <div class="stat-card"><div class="num">${stats.users}</div><div class="label">普通用户</div></div>
-      <div class="stat-card"><div class="num">${stats.admins}</div><div class="label">管理员</div></div>`;
+      <div class="stat-card"><div class="num">${stats.admins}</div><div class="label">管理员</div></div>
+      <div class="stat-card"><div class="num">${stats.today_used ?? 0}</div><div class="label">今日处理</div></div>`;
     const list = $("#adminUserList");
     list.innerHTML = "";
     users.users.forEach((u) => {
       const div = document.createElement("div");
       div.className = "admin-user";
       const role = u.role === "admin" ? '<span class="u-role admin">管理员</span>' : '<span class="u-role">用户</span>';
-      const del = u.role === "admin" ? "" : '<button class="del-btn" title="删除">删除</button>';
-      div.innerHTML = `<span><span class="u-phone">${u.phone}</span>${role}<span class="u-time">注册于 ${(u.created_at || "").slice(0, 10)}</span></span>${del}`;
-      const delBtn = div.querySelector(".del-btn");
-      if (delBtn) delBtn.addEventListener("click", async () => {
-        if (!confirm(`确认删除用户 ${u.phone}？`)) return;
-        const r = await authFetch(`/api/admin/users/${u.id}`, { method: "DELETE" });
-        if (r.ok) loadAdminData();
-        else setStatus("删除失败", "error");
-      });
+      const used = u.last_date === new Date().toISOString().slice(0, 10) ? (u.today_count || 0) : 0;
+      const quotaText = u.role === "admin" ? "额度：不限" : `今日 ${used}/${u.daily_limit ?? 20}`;
+      div.innerHTML = `<span><span class="u-phone">${u.phone}</span>${role}<span class="u-time">${quotaText}</span></span><span class="u-ops"></span>`;
+      const ops = div.querySelector(".u-ops");
+      if (u.role !== "admin") {
+        const quotaBtn = document.createElement("button");
+        quotaBtn.className = "del-btn";
+        quotaBtn.style.color = "var(--brown)";
+        quotaBtn.textContent = "设额度";
+        quotaBtn.title = "设置每日额度";
+        quotaBtn.addEventListener("click", async () => {
+          const v = prompt("设置该用户每日额度（数字，0 表示禁止）：", String(u.daily_limit ?? 20));
+          if (v === null) return;
+          const limit = parseInt(v, 10);
+          if (isNaN(limit) || limit < 0) return;
+          const r = await authFetch(`/api/admin/users/${u.id}/quota`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ daily_limit: limit }) });
+          if (r.ok) { setStatus("额度已更新", "ok"); loadAdminData(); }
+        });
+        ops.appendChild(quotaBtn);
+        const delBtn = document.createElement("button");
+        delBtn.className = "del-btn";
+        delBtn.textContent = "删除";
+        delBtn.addEventListener("click", async () => {
+          if (!confirm(`确认删除用户 ${u.phone}？`)) return;
+          const r = await authFetch(`/api/admin/users/${u.id}`, { method: "DELETE" });
+          if (r.ok) loadAdminData();
+        });
+        ops.appendChild(delBtn);
+      }
       list.appendChild(div);
     });
   } catch (e) {

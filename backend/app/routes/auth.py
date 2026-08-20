@@ -81,3 +81,15 @@ def require_admin(authorization: str = Header(None)) -> int:
     if not auth.is_admin(user_id):
         raise HTTPException(status_code=403, detail="需要管理员权限")
     return user_id
+
+
+def require_quota(user_id: int = Depends(require_user)) -> int:
+    """AI 处理前扣减额度；不足则 402。"""
+    if not auth.consume_quota(user_id):
+        raise HTTPException(status_code=402, detail="今日免费额度已用完，请明日再试或联系管理员提升额度")
+    return user_id
+
+
+@router.get("/quota")
+def quota(user_id: int = Depends(require_user)):
+    return auth.get_quota(user_id)

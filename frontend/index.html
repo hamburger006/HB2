@@ -49,6 +49,7 @@
         <span class="model-status-dot" id="statusDot"></span>
         <span class="model-status-text" id="statusText">后端未连接</span>
         <span class="header-divider"></span>
+        <span class="quota-info" id="quotaInfo"></span>
         <span class="user-info" id="userInfo"></span>
         <button class="btn ghost small" id="btnAdmin" style="display:none">用户管理</button>
         <button class="btn ghost small" id="btnLogout">退出</button>
@@ -134,11 +135,11 @@
         <div class="canvas-box" id="canvasBox">
           <!-- 空态：上传提示 -->
           <div class="dropzone" id="dropzone">
-            <input type="file" id="fileInput" accept="image/*" hidden />
+            <input type="file" id="fileInput" accept="image/*" hidden multiple />
             <div class="dropzone-inner">
               <div class="dropzone-icon">🖼</div>
               <p>拖拽图片到此处，或点击上传</p>
-              <p class="hint">支持 JPG / PNG</p>
+              <p class="hint">支持 JPG / PNG，可一次多选批量处理</p>
             </div>
           </div>
           <!-- 图片工作区 -->
@@ -146,10 +147,31 @@
             <canvas id="imageCanvas" draggable="false"></canvas>
             <div class="stage-tip" id="stageTip">拖拽可框选要调整的区域</div>
           </div>
+          <!-- 批量处理队列 -->
+          <div class="batch-stage" id="batchStage" style="display:none">
+            <div class="batch-head">
+              <span class="batch-title" id="batchTitle">批量处理</span>
+              <button class="btn ghost small" id="btnBatchApply">批量应用</button>
+              <button class="btn primary small" id="btnBatchDownload">打包下载</button>
+              <button class="btn ghost small" id="btnBatchExit">退出批量</button>
+            </div>
+            <div class="batch-grid" id="batchGrid"></div>
+          </div>
         </div>
         <div class="canvas-toolbar">
+          <button class="btn ghost small dim" id="btnUndo" title="撤销 (Ctrl+Z)">↶ 撤销</button>
+          <button class="btn ghost small dim" id="btnRedo" title="重做 (Ctrl+Y)">↷ 重做</button>
+          <span class="tb-divider"></span>
           <button class="btn primary small" id="btnRectRedraw">🖌 框选重绘</button>
           <button class="btn ghost small" id="btnPanMode" title="自由移动图片">✋ 移动</button>
+          <span class="tb-divider"></span>
+          <button class="btn ghost small be-btn" id="btnRotateL" title="逆时针旋转 90°">⟲</button>
+          <button class="btn ghost small be-btn" id="btnRotateR" title="顺时针旋转 90°">⟳</button>
+          <button class="btn ghost small be-btn" id="btnFlipH" title="水平翻转">⇋</button>
+          <button class="btn ghost small be-btn" id="btnFlipV" title="垂直翻转">⇕</button>
+          <button class="btn ghost small be-btn" id="btnCrop" title="裁剪（先框选区域）">✂ 裁剪</button>
+          <span class="tb-divider"></span>
+          <button class="btn ghost small" id="btnBatchUpload" title="批量上传多张图片">📁 批量上传</button>
           <span class="toolbar-hint" id="toolbarHint">上传图片后开始</span>
           <span class="spacer"></span>
           <button class="btn ghost small view-btn" id="btnZoomOut" title="缩小">−</button>

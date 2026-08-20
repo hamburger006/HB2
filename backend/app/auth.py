@@ -54,6 +54,15 @@ def init_db() -> None:
             )
             """
         )
+        # 迁移：额度相关列（已存在的库追加）
+        for col, ddl in [
+            ("daily_limit", "ALTER TABLE users ADD COLUMN daily_limit INTEGER DEFAULT 20"),
+            ("today_count", "ALTER TABLE users ADD COLUMN today_count INTEGER DEFAULT 0"),
+            ("last_date", "ALTER TABLE users ADD COLUMN last_date TEXT DEFAULT ''"),
+        ]:
+            exists = conn.execute("PRAGMA table_info(users)").fetchall()
+            if not any(r["name"] == col for r in exists):
+                conn.execute(ddl)
     _ensure_admin()
 
 
@@ -174,11 +183,66 @@ def is_admin(user_id: int) -> bool:
     return bool(user and user["role"] == "admin")
 
 
+# ---------- 额度 ----------
+
+def _today() -> str:
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def get_quota(user_id: int) -> dict:
+    """返回 {daily_limit, used, remaining}。管理员不限额度。"""
+    user = _get_user_by_id(user_id)
+    if not user:
+        return {"daily_limit": 0, "used": 0, "remaining": 0, "unlimited": False}
+    if user["role"] == "admin":
+        return {"daily_limit": -1, "used": 0, "remaining": -1, "unlimited": True}
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT daily_limit, today_count, last_date FROM users WHERE id=?", (user_id,)
+        ).fetchone()
+    limit = row["daily_limit"] if row["daily_limit"] is not None else 20
+    used = row["today_count"] if (row["today_count"] is not None and row["last_date"] == _today()) else 0
+    return {"daily_limit": limit, "used": used,
+            "remaining": max(0, limit - used), "unlimited": False}
+
+
+def consume_quota(user_id: int) -> bool:
+    """扣减一次额度，成功返回 True；超限或用户不存在返回 False。管理员不限。"""
+    user = _get_user_by_id(user_id)
+    if not user:
+        return False
+    if user["role"] == "admin":
+        return True
+    today = _today()
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT daily_limit, today_count, last_date FROM users WHERE id=?", (user_id,)
+        ).fetchone()
+        limit = row["daily_limit"] if row["daily_limit"] is not None else 20
+        used = row["today_count"] if (row["today_count"] is not None and row["last_date"] == today) else 0
+        if used >= limit:
+            return False
+        conn.execute(
+            "UPDATE users SET today_count=?, last_date=? WHERE id=?", (used + 1, today, user_id)
+        )
+        return True
+
+
+def set_user_quota(user_id: int, daily_limit: int) -> bool:
+    """管理员设置用户每日额度。"""
+    with _conn() as conn:
+        cur = conn.execute("UPDATE users SET daily_limit=? WHERE id=?", (daily_limit, user_id))
+        return cur.rowcount > 0
+
+
 # ---------- 管理员 ----------
 
 def list_users() -> list[dict]:
     with _conn() as conn:
-        rows = conn.execute("SELECT id, phone, role, created_at FROM users ORDER BY id").fetchall()
+        rows = conn.execute(
+            "SELECT id, phone, role, created_at, daily_limit, today_count, last_date "
+            "FROM users ORDER BY id"
+        ).fetchall()
     return [dict(r) for r in rows]
 
 

@@ -16,14 +16,14 @@ from fastapi.staticfiles import StaticFiles
 
 from . import auth, engines  # noqa: F401  engines 触发引擎注册
 from .config import BASE_DIR
-from .routes import models, tasks, presets, custom_models, admin as admin_routes
+from .routes import models, tasks, presets, custom_models, batch, admin as admin_routes
 from .routes import auth as auth_routes
-from .routes.auth import require_user
+from .routes.auth import require_user, require_quota
 
 # 初始化数据库（用户表 + 默认管理员）
 auth.init_db()
 
-app = FastAPI(title="AI 自动修图软件", version="0.2.0")
+app = FastAPI(title="AI 自动修图软件", version="0.3.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -37,11 +37,14 @@ app.include_router(auth_routes.router)
 app.include_router(admin_routes.router)
 
 # 业务 API：需要登录后才能使用
-_auth_dep = [Depends(require_user)]
-app.include_router(tasks.router, dependencies=_auth_dep)
-app.include_router(models.router, dependencies=_auth_dep)
-app.include_router(presets.router, dependencies=_auth_dep)
-app.include_router(custom_models.router, dependencies=_auth_dep)
+# AI 处理类（增强/抠图/超分/擦除/文生图/指令编辑/人像/滤镜/场景）扣减每日额度
+app.include_router(tasks.router, dependencies=[Depends(require_quota)])
+app.include_router(presets.router, dependencies=[Depends(require_quota)])
+# 查询/管理类（模型状态、模型管理）仅需登录，不扣额度
+app.include_router(models.router, dependencies=[Depends(require_user)])
+app.include_router(custom_models.router, dependencies=[Depends(require_user)])
+# 批量打包下载（仅登录，不扣额度）
+app.include_router(batch.router)
 
 # 前端静态文件
 FRONTEND_DIR = Path(BASE_DIR) / "frontend"
